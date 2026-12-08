@@ -59,7 +59,12 @@ func newBridgeCtx() *bridgeCtx {
 }
 
 // callError creates an error message for a failed C-Go call.
+// A refused call has already called the callback, and b.err holds the reason.
 func (b *bridgeCtx) callError(name string) error {
+	if b.err != nil {
+		return fmt.Errorf("failed the call to %s: %w", name, b.err)
+	}
+
 	return fmt.Errorf("failed the call to %s returned code %d", name, C.getRet(b.resp))
 }
 

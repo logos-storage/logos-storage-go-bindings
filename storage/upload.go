@@ -47,6 +47,7 @@ type UploadOptions struct {
 
 	// ChunkSize is the size of each upload chunk, passed as `blockSize` to the Logos Storage node
 	// store. Default is to 64 KB.
+	// It must be a power of two between 4 KiB and 512 KiB.
 	ChunkSize ChunkSize
 
 	// NoAdvertise, if true, the dataset is neither announced to the DHT
@@ -305,7 +306,7 @@ func (node StorageNode) UploadFile(ctx context.Context, options UploadOptions) (
 					percent = 100.0
 				}
 
-				options.OnProgress(read, int(size), percent, nil)
+				options.OnProgress(read, min(total, int(size)), percent, nil)
 
 				if !reached && int64(total) >= size {
 					reached = true
@@ -376,7 +377,17 @@ func (node StorageNode) UploadFile(ctx context.Context, options UploadOptions) (
 		}
 	}
 
-	return bridge.result, cancelErr
+	// Like DownloadStream, we return ctx.Err() whenever ctx is cancelled,
+	// even if the upload is complete.
+	if ctx.Err() != nil {
+		if cancelErr != nil {
+			return "", fmt.Errorf("context canceled: %v, but failed to cancel upload session: %v", ctx.Err(), cancelErr)
+		}
+
+		return "", ctx.Err()
+	}
+
+	return bridge.result, nil
 }
 
 // UploadFileAsync is the asynchronous version of UploadFile using a goroutine.

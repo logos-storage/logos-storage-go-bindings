@@ -78,6 +78,7 @@ func (node StorageNode) NameStopPublishing(label string) error {
 // NameRefresh reads the name record of the name key in the DHT
 // and advertises it again, unchanged. Any node can refresh any name.
 // The call fails when the DHT doesn't have a name record for the name key.
+// It also fails when no peer of the DHT stores the name record again.
 func (node StorageNode) NameRefresh(nameKey string) error {
 	bridge := newBridgeCtx()
 	defer bridge.free()

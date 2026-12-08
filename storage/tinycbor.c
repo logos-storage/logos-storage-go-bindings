@@ -1,6 +1,7 @@
 // The libstorage header encodes the calls in CBOR with TinyCBOR.
-// The release archive ships the TinyCBOR sources in libs/tinycbor,
-// and cgo compiles only the C files of the package, so this file includes them.
+// The release archive ships the TinyCBOR sources in libs/tinycbor.
+// cgo compiles only the C files of the package.
+// So this file includes the TinyCBOR sources.
 #include "tinycbor/cborencoder.c"
 #include "tinycbor/cborencoder_close_container_checked.c"
 #include "tinycbor/cborparser.c"
