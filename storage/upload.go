@@ -5,23 +5,24 @@ package storage
    #include <stdlib.h>
 
    static int cGoStorageUploadInit(void* storageCtx, char* filepath, size_t chunkSize, bool advertise, void* resp) {
-      return storage_upload_init(storageCtx, filepath, chunkSize, advertise, (StorageCallback) callback, resp);
+      return storage_ctx_upload_init((StorageCtx*) storageCtx, filepath, chunkSize, advertise, onStringReply, resp);
    }
 
    static int cGoStorageUploadChunk(void* storageCtx, char* sessionId, const uint8_t* chunk, size_t len, void* resp) {
-      return storage_upload_chunk(storageCtx, sessionId, chunk, len, (StorageCallback) callback, resp);
+      NimFfiBytes data = { (uint8_t*) chunk, len };
+      return storage_ctx_upload_chunk((StorageCtx*) storageCtx, sessionId, &data, onStringReply, resp);
    }
 
    static int cGoStorageUploadFinalize(void* storageCtx, char* sessionId, void* resp) {
-      return storage_upload_finalize(storageCtx, sessionId, (StorageCallback) callback, resp);
+      return storage_ctx_upload_finalize((StorageCtx*) storageCtx, sessionId, onStringReply, resp);
    }
 
    static int cGoStorageUploadCancel(void* storageCtx, char* sessionId, void* resp) {
-      return storage_upload_cancel(storageCtx, sessionId, (StorageCallback) callback, resp);
+      return storage_ctx_upload_cancel((StorageCtx*) storageCtx, sessionId, onStringReply, resp);
    }
 
    static int cGoStorageUploadFile(void* storageCtx, char* sessionId, void* resp) {
-      return storage_upload_file(storageCtx, sessionId, (StorageCallback) callback, resp);
+      return storage_ctx_upload_file((StorageCtx*) storageCtx, sessionId, onStringReply, resp);
    }
 */
 import "C"
@@ -31,7 +32,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sync/atomic"
 	"unsafe"
 )
 
@@ -191,7 +191,7 @@ func (node StorageNode) UploadReader(ctx context.Context, options UploadOptions,
 			if cancelErr := node.UploadCancel(sessionId); cancelErr != nil {
 				return "", fmt.Errorf("upload canceled: %v, but failed to cancel upload session: %v", ctx.Err(), cancelErr)
 			}
-			return "", context.Canceled
+			return "", ctx.Err()
 		default:
 			// continue
 		}
@@ -261,14 +261,23 @@ func (node StorageNode) UploadReaderAsync(ctx context.Context, options UploadOpt
 //     determined from a `stat` call.
 //   - err: an error, if one occurred.
 //
-// If the chunk size is more than the `chunkSize` parameter, the callback is called after
-// the block is actually stored in the block store. Otherwise, it is called after the chunk
-// is sent to the stream.
+// The callback is called after each block is stored in the block store.
+//
+// With onProgress, UploadFile waits for the progress events of libstorage.
+// libstorage drops events when its event queue is full. Then UploadFile waits
+// until ctx is cancelled: pass a context that can be cancelled, e.g. with a timeout.
 //
 // Internally, it calls UploadInit to create the upload session.
 func (node StorageNode) UploadFile(ctx context.Context, options UploadOptions) (string, error) {
 	bridge := newBridgeCtx()
 	defer bridge.free()
+
+	var onProgress func(storedBytes int)
+
+	// The progress comes as events, and the last events can come after
+	// the reply. progressDone is closed when the progress reaches the
+	// file size, so UploadFile returns after the last OnProgress call.
+	var progressDone chan struct{}
 
 	if options.OnProgress != nil {
 		stat, err := os.Stat(options.Filepath)
@@ -280,7 +289,10 @@ func (node StorageNode) UploadFile(ctx context.Context, options UploadOptions) (
 		total := 0
 
 		if size > 0 {
-			bridge.onProgress = func(read int, _ []byte) {
+			progressDone = make(chan struct{})
+			reached := false
+
+			onProgress = func(read int) {
 				if read == 0 {
 					return
 				}
@@ -294,6 +306,11 @@ func (node StorageNode) UploadFile(ctx context.Context, options UploadOptions) (
 				}
 
 				options.OnProgress(read, int(size), percent, nil)
+
+				if !reached && int64(total) >= size {
+					reached = true
+					close(progressDone)
+				}
 			}
 		}
 	}
@@ -303,6 +320,11 @@ func (node StorageNode) UploadFile(ctx context.Context, options UploadOptions) (
 		return "", err
 	}
 	defer node.UploadCancel(sessionId)
+
+	if onProgress != nil {
+		node.events.addUpload(sessionId, onProgress)
+		defer node.events.removeUpload(sessionId)
+	}
 
 	var cSessionId = C.CString(sessionId)
 	defer C.free(unsafe.Pointer(cSessionId))
@@ -317,12 +339,10 @@ func (node StorageNode) UploadFile(ctx context.Context, options UploadOptions) (
 	defer close(done)
 
 	channelError := make(chan error, 1)
-	var cancelled atomic.Bool
 	go func() {
 		select {
 		case <-ctx.Done():
 			channelError <- node.UploadCancel(sessionId)
-			cancelled.Store(true)
 		case <-done:
 			// Nothing to do, upload finished
 		}
@@ -342,11 +362,18 @@ func (node StorageNode) UploadFile(ctx context.Context, options UploadOptions) (
 			return "", fmt.Errorf("context canceled: %v, but failed to cancel upload session: %v", ctx.Err(), cancelErr)
 		}
 
-		if cancelled.Load() {
-			return "", context.Canceled
+		if ctx.Err() != nil {
+			return "", ctx.Err()
 		}
 
 		return "", err
+	}
+
+	if progressDone != nil {
+		select {
+		case <-progressDone:
+		case <-ctx.Done():
+		}
 	}
 
 	return bridge.result, cancelErr
