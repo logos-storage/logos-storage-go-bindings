@@ -11,6 +11,8 @@
 - Breaking: a stopped node cannot start again. Destroy it and create a new one
 - Breaking: after a context timeout, `UploadReader`, `UploadFile` and `DownloadStream`
   return `context.DeadlineExceeded`
+- Add the names API: `NamePublish`, `NameStopPublishing`, `NameRefresh`, `NameResolve`,
+  `NameIsKey` and `NameResolveKey`
 - `UploadFile` and `DownloadStream` get their progress from the libstorage events.
   `UploadFile` returns after the last progress call, and `DownloadStream` after the
   last chunk

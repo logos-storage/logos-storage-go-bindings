@@ -343,6 +343,23 @@ manifest, err := storage.DownloadManifest(cid, DownloadManifestOptions{Private: 
 err := storage.DownloadStream(ctx, cid, DownloadStreamOptions{Private: true})
 ```
 
+### Names
+
+A name points a key in the DHT to a dataset cid. The node signs its names with its own private key.
+
+```go
+nameKey, err := node.NamePublish("my-label", cid, 0)
+resolved, err := node.NameResolve(nameKey)
+resolved, err := node.NameResolveKey(peerId, "my-label")
+```
+
+`NamePublish` returns the name key. A `seqnum` of 0 means the current Unix time.
+`NameResolve` and `NameResolveKey` return an empty string when the DHT doesn't have the name.
+The name record expires after 8 hours. The node advertises it again every 4 hours, until you call `NameStopPublishing`.
+
+`NameRefresh` advertises a name again, and any node can refresh any name.
+`NameIsKey` tells if a string is a name key.
+
 ### P2P
 
 You can connect to a node using the `peerId` or the `listenAddresses`:

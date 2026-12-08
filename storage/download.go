@@ -252,7 +252,9 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 	node.events.addDownload(cid, downloadListener{
 		onChunk: onChunk,
 		onDone: func(err error) {
-			// Never block the event thread
+			// streamDone keeps one done event. A second done for the same cid,
+			// from an old stream, is dropped: a blocked listener stops every
+			// event of the node.
 			select {
 			case streamDone <- err:
 			default:
