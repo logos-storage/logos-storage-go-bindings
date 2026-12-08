@@ -1,3 +1,20 @@
+## v0.6.0 (2026-12-07)
+### Notes
+
+- Update Logos Storage Nim to v0.6.0
+- Breaking: the package compiles TinyCBOR, which the libstorage header needs.
+  The `libs` folder must hold the `generated` and `tinycbor` folders of the release
+  archive. `make fetch` puts them there
+- Breaking: `Config.Network`, `Config.NoBootstrapNode`, `NetworkPreset` and `Network`
+  are removed. Without `BootstrapNodes`, the node is not bootstrapped and `Nat` must
+  be `extip:<IP>`
+- Breaking: a stopped node cannot start again. Destroy it and create a new one
+- Breaking: after a context timeout, `UploadReader`, `UploadFile` and `DownloadStream`
+  return `context.DeadlineExceeded`
+- `UploadFile` and `DownloadStream` get their progress from the libstorage events.
+  `UploadFile` returns after the last progress call, and `DownloadStream` after the
+  last chunk
+
 ## v0.5.3 (2026-10-12)
 ### Notes
 

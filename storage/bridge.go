@@ -3,14 +3,7 @@ package storage
 /*
    #include <stdbool.h>
    #include <stdlib.h>
-   #include "libstorage.h"
-
-   typedef struct {
-       int ret;
-       char* msg;
-       size_t len;
-       uintptr_t h;
-   } Resp;
+   #include "bridge.h"
 
    static void* allocResp(uintptr_t h) {
        Resp* r = (Resp*)calloc(1, sizeof(Resp));
@@ -52,17 +45,6 @@ type bridgeCtx struct {
 	resp   unsafe.Pointer
 	result string
 	err    error
-
-	// Callback used for receiving progress updates during upload/download.
-	//
-	// For the upload, the bytes parameter indicates the number of bytes uploaded.
-	// If the chunk size is superior or equal to the blocksize (passed in init function),
-	// the callback will be called when a block is put in the store.
-	// Otherwise, it will be called when a chunk is pushed into the stream.
-	//
-	// For the download, the bytes is the size of the chunk received, and the chunk
-	// is the actual chunk of data received.
-	onProgress func(bytes int, chunk []byte)
 }
 
 // newBridgeCtx creates a new bridge context for managing C-Go calls.
@@ -96,7 +78,7 @@ func (b *bridgeCtx) free() {
 }
 
 // callback is the function called by the C code to communicate back to Go.
-// It handles progress updates, successful completions, and errors.
+// It handles successful completions and errors.
 // The function uses the response pointer to retrieve the bridge context
 // and update its state accordingly.
 //
@@ -122,16 +104,6 @@ func callback(ret C.int, msg *C.char, len C.size_t, resp unsafe.Pointer) {
 
 	if v, ok := h.Value().(*bridgeCtx); ok {
 		switch ret {
-		case C.RET_PROGRESS:
-			if v.onProgress == nil {
-				return
-			}
-			if msg != nil {
-				chunk := C.GoBytes(unsafe.Pointer(msg), C.int(len))
-				v.onProgress(int(C.int(len)), chunk)
-			} else {
-				v.onProgress(int(C.int(len)), nil)
-			}
 		case C.RET_OK:
 			retMsg := C.GoStringN(msg, C.int(len))
 			v.result = retMsg

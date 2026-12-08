@@ -28,7 +28,7 @@ endif
 
 OS ?= $(shell go env GOOS)
 ARCH ?= $(shell go env GOARCH)
-VERSION := v0.5.3
+VERSION := v0.6.0
 DOWNLOAD_URL := https://github.com/logos-storage/logos-storage-nim/releases/download/$(VERSION)/libstorage-$(OS)-$(ARCH)-$(VERSION).zip
 
 # Edit your binary name here
@@ -84,9 +84,10 @@ This repo uses the same prebuilt artifacts. Clone it, then fetch the library:
 make fetch
 ```
 
-The library and its header are stored in the `libs` folder. The version is set by `VERSION` in the `Makefile`.
+The library, its headers and the TinyCBOR sources are stored in the `libs` folder. The version is set by `VERSION` in the `Makefile`.
+The package compiles the TinyCBOR sources itself: the generated header of libstorage needs them.
 
-To use a library you built yourself, put the library and `libstorage.h` in the `libs` folder instead.
+To use a library you built yourself, put the library, `libstorage.h`, the `generated` folder and the `tinycbor` folder in the `libs` folder instead.
 `make fetch` and `make clean` empty this folder.
 
 On Windows, add the `libs` folder to your `PATH` before you run the tests.
@@ -155,7 +156,7 @@ When you are done with your node, you **have to** call `Destroy` method to free 
 ### Start / Stop
 
 use `Start` method to start your node. You **have to** call `Stop` before `Destroy` when you are done
-with your node.
+with your node. A stopped node cannot start again: destroy it and create a new one.
 
 ```go
 err := node.Start()
@@ -178,7 +179,6 @@ Other information is available after the node is started:
 version, err := node.Version()
 spr, err := node.Spr()
 peerId, err := node.PeerId()
-network, err := node.Network()
 ```
 
 ### Upload
@@ -376,3 +376,7 @@ The prebuilt artifacts are built without this flag.
 Go contexts are exposed only on the long-running operations as `UploadReader`, `UploadFile`, and `DownloadFile`. If the
 context is cancelled, those methods cancel the active upload or download. Short lived API calls don’t take a context
 because they usually finish before a cancellation signal could matter.
+
+`UploadFile` with an `onProgress` callback and `DownloadStream` wait for events of libstorage.
+libstorage drops events when its event queue is full. Then these methods wait until the context
+is cancelled, so pass a context that can be cancelled, e.g. with a timeout.
