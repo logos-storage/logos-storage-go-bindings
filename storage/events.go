@@ -34,7 +34,9 @@ type downloadListener struct {
 // nodeEvents gives each event to the call it belongs to: an upload
 // is found by its session id, a download by its cid.
 type nodeEvents struct {
-	h         cgo.Handle
+	h cgo.Handle
+	// mu is held during the listener calls too. So once removeUpload or
+	// removeDownload returns, the listener doesn't run any more.
 	mu        sync.Mutex
 	uploads   map[string]func(storedBytes int)
 	downloads map[string]downloadListener
@@ -66,7 +68,7 @@ func listenEvents(ctx unsafe.Pointer) (*nodeEvents, error) {
 }
 
 // free releases the handle. Call it only once the node context is destroyed:
-// no event comes after that.
+// the node doesn't send any event after that.
 func (e *nodeEvents) free() {
 	e.h.Delete()
 }
@@ -114,9 +116,9 @@ func goOnUploadProgress(sessionId *C.char, storedBytes C.int64_t, h C.uintptr_t)
 	}
 
 	events.mu.Lock()
-	onProgress := events.uploads[C.GoString(sessionId)]
-	events.mu.Unlock()
+	defer events.mu.Unlock()
 
+	onProgress := events.uploads[C.GoString(sessionId)]
 	if onProgress != nil {
 		onProgress(int(storedBytes))
 	}
@@ -133,9 +135,9 @@ func goOnDownloadChunk(cid *C.char, data *C.uint8_t, len C.size_t, h C.uintptr_t
 	}
 
 	events.mu.Lock()
-	listener, ok := events.downloads[C.GoString(cid)]
-	events.mu.Unlock()
+	defer events.mu.Unlock()
 
+	listener, ok := events.downloads[C.GoString(cid)]
 	if ok && listener.onChunk != nil {
 		listener.onChunk(C.GoBytes(unsafe.Pointer(data), C.int(len)))
 	}
@@ -152,9 +154,9 @@ func goOnDownloadDone(cid *C.char, errMsg *C.char, h C.uintptr_t) {
 	}
 
 	events.mu.Lock()
-	listener, ok := events.downloads[C.GoString(cid)]
-	events.mu.Unlock()
+	defer events.mu.Unlock()
 
+	listener, ok := events.downloads[C.GoString(cid)]
 	if !ok || listener.onDone == nil {
 		return
 	}

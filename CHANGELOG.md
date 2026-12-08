@@ -6,13 +6,19 @@
   The `libs` folder must hold the `generated` and `tinycbor` folders of the release
   archive. `make fetch` puts them there
 - Breaking: `Config.Network`, `Config.NoBootstrapNode`, `NetworkPreset` and `Network`
-  are removed. Without `BootstrapNodes`, the node is not bootstrapped and `Nat` must
-  be `extip:<IP>`
+  are removed. Without `BootstrapNodes`, the node is not bootstrapped.
+  `Nat` must then be `extip:<IP>`
 - Breaking: a stopped node cannot start again. Destroy it and create a new one
+- Breaking: an upload `ChunkSize` must be a power of two between 4 KiB and 512 KiB
+- Breaking: `MixEnabled` doesn't make the node a DHT proxy any more.
+  Set `DhtProxyServer` for that
 - Breaking: after a context timeout, `UploadReader`, `UploadFile` and `DownloadStream`
   return `context.DeadlineExceeded`
 - Add the names API: `NamePublish`, `NameStopPublishing`, `NameRefresh`, `NameResolve`,
   `NameIsKey` and `NameResolveKey`
+- Add `Config.DhtProxyServer`
+- Fix: `DownloadStream` returns the first error of the `Writer`
+- Fix: in `UploadFile`, the `total` given to `OnProgress` is the number of bytes read so far
 - `UploadFile` and `DownloadStream` get their progress from the libstorage events.
   `UploadFile` returns after the last progress call, and `DownloadStream` after the
   last chunk

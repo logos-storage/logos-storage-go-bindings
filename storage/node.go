@@ -141,8 +141,8 @@ type Config struct {
 	NetPrivKeyFile string `json:"net-privkey,omitempty"`
 
 	// Specifies one or more bootstrap nodes to use when connecting to the network.
-	// Without bootstrap nodes, the node is not bootstrapped, and Nat must be
-	// set to extip:<IP>.
+	// Without bootstrap nodes, the node is not bootstrapped.
+	// Nat must then be set to extip:<IP>.
 	BootstrapNodes []string `json:"bootstrap-node,omitempty"`
 
 	// The maximum number of peers to connect to.
@@ -209,8 +209,15 @@ type Config struct {
 	DhtMixProxies []string `json:"dht-mix-proxy,omitempty"`
 
 	// Max concurrent DHT proxy lookups handled by this node.
+	// It is used only with DhtProxyServer.
 	// Omit to use the protocol default.
 	DhtProxyMaxInFlight *int `json:"dht-proxy-max-inflight,omitempty"`
+
+	// Enable the DHT proxy server: the node answers the DHT lookups that
+	// other nodes send over Mix.
+	// It requires Nat to be extip:<IP>.
+	// Default: false
+	DhtProxyServer bool `json:"dht-proxy-server,omitempty"`
 }
 
 type StorageNode struct {
@@ -306,16 +313,17 @@ func (node StorageNode) Stop() error {
 }
 
 // Destroy destroys the Logos Storage node, freeing all resources.
-// The node must be stopped before calling this method.
+// Destroy stops the node first when it is running.
+// Destroy doesn't report a failure to close the node: libstorage only logs it.
 // A destroyed node cannot be used again, even when Destroy returns an error.
 func (node StorageNode) Destroy() error {
-	// The destroy function does not call the worker thread,
-	// it destroys the context directly and returns synchronously.
+	// The destroy function asks the worker thread to stop and close the node,
+	// and waits for it.
 	if ret := C.cGoStorageDestroy(node.ctx); ret != C.RET_OK {
 		return fmt.Errorf("failed the call to cGoStorageDestroy returned code %d", ret)
 	}
 
-	// No event comes after a successful destroy.
+	// The node doesn't send any event after a successful destroy.
 	node.events.free()
 
 	return nil

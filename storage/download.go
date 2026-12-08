@@ -206,6 +206,9 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 	// streamDone gets the on_download_done event, which comes after the last chunk.
 	streamDone := make(chan error, 1)
 
+	// writeErr keeps the first error of the Writer. DownloadStream returns it.
+	var writeErr error
+
 	total := 0
 	onChunk := func(chunk []byte) {
 		read := len(chunk)
@@ -216,6 +219,10 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 		if options.Writer != nil {
 			w := options.Writer
 			if _, err := w.Write(chunk); err != nil {
+				if writeErr == nil {
+					writeErr = err
+				}
+
 				if options.OnProgress != nil {
 					options.OnProgress(0, 0, 0.0, err)
 				}
@@ -267,7 +274,7 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 	defer C.free(unsafe.Pointer(cFilepath))
 
 	if C.cGoStorageDownloadStream(node.ctx, cCid, options.ChunkSize.toSizeT(), cFilepath, bridge.resp) != C.RET_OK {
-		return bridge.callError("cGoStorageDownloadLocal")
+		return bridge.callError("cGoStorageDownloadStream")
 	}
 
 	// Create a done channel to signal the goroutine to stop
@@ -313,6 +320,12 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 		}
 
 		return ctx.Err()
+	}
+
+	// We got the done event, which comes after the last chunk,
+	// so writeErr can't change any more.
+	if err == nil {
+		err = writeErr
 	}
 
 	return err
@@ -370,8 +383,7 @@ func (node StorageNode) DownloadChunk(cid string) ([]byte, error) {
 }
 
 // DownloadCancel cancels a download session.
-// It can be only if the download session is managed manually.
-// It doesn't work with DownloadStream.
+// It also stops a running DownloadStream of the same cid.
 func (node StorageNode) DownloadCancel(cid string) error {
 	bridge := newBridgeCtx()
 	defer bridge.free()

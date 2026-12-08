@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -160,6 +161,23 @@ func TestInvalidConfig(t *testing.T) {
 
 	if node != nil {
 		t.Fatal("expected no Logos Storage node to be created")
+	}
+}
+
+// libstorage refuses a DHT proxy server without extip, so the error shows
+// that it got the option.
+func TestDhtProxyServerRequiresExtIp(t *testing.T) {
+	config := defaultConfigHelper(t)
+	config.Nat = "auto"
+	config.DhtProxyServer = true
+
+	_, err := New(config)
+	if err == nil {
+		t.Fatal("expected an error for a DHT proxy server without extip")
+	}
+
+	if !strings.Contains(err.Error(), "--dht-proxy-server requires") {
+		t.Fatalf("expected the DHT proxy server error, got: %v", err)
 	}
 }
 

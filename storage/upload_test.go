@@ -5,6 +5,8 @@ import (
 	"context"
 	"log"
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -101,6 +103,36 @@ func TestUploadFile(t *testing.T) {
 
 	if finalPercent != 100.0 {
 		t.Fatalf("UploadReader progress callback final percent %.2f but expected 100.0", finalPercent)
+	}
+}
+
+// The total of OnProgress is the number of bytes read so far, not the file size.
+func TestUploadFileProgressTotal(t *testing.T) {
+	storage := newStorageNode(t)
+
+	// Two full blocks of 64 KiB and a last block of 100 bytes.
+	size := 2*65536 + 100
+	path := filepath.Join(t.TempDir(), "three_blocks.bin")
+	if err := os.WriteFile(path, make([]byte, size), 0644); err != nil {
+		t.Fatalf("Failed to write the file: %v", err)
+	}
+
+	totals := []int{}
+	options := UploadOptions{Filepath: path, OnProgress: func(read, total int, percent float64, err error) {
+		if err != nil {
+			t.Errorf("Error happened during upload: %v", err)
+		}
+
+		totals = append(totals, total)
+	}}
+
+	if _, err := storage.UploadFile(context.Background(), options); err != nil {
+		t.Fatalf("UploadFile failed: %v", err)
+	}
+
+	expected := []int{65536, 131072, size}
+	if !slices.Equal(totals, expected) {
+		t.Fatalf("UploadFile progress totals are %v but expected %v", totals, expected)
 	}
 }
 
