@@ -2,10 +2,32 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 )
+
+type failingWriter struct {
+	err error
+}
+
+func (w failingWriter) Write(p []byte) (int, error) {
+	return 0, w.err
+}
+
+func TestDownloadStreamWriterError(t *testing.T) {
+	storage := newStorageNode(t)
+	cid, _ := uploadHelper(t, storage)
+
+	writeErr := errors.New("write failed")
+	opt := DownloadStreamOptions{Writer: failingWriter{err: writeErr}}
+
+	err := storage.DownloadStream(context.Background(), cid, opt)
+	if !errors.Is(err, writeErr) {
+		t.Fatalf("DownloadStream returned %v but expected the Writer error", err)
+	}
+}
 
 func TestDownloadStream(t *testing.T) {
 	storage := newStorageNode(t)

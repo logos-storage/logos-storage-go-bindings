@@ -10,31 +10,31 @@ import (
    #include <stdlib.h>
 
    static int cGoStorageStorageList(void* storageCtx, void* resp) {
-       return storage_list(storageCtx, (StorageCallback) callback, resp);
+       return storage_ctx_list((StorageCtx*) storageCtx, onStringReply, resp);
    }
 
    static int cGoStorageStorageFetch(void* storageCtx, char* cid, bool isPrivate, bool advertise, void* resp) {
-       return storage_fetch(storageCtx, cid, isPrivate, advertise, (StorageCallback) callback, resp);
+       return storage_ctx_fetch((StorageCtx*) storageCtx, cid, isPrivate, advertise, onStringReply, resp);
    }
 
    static int cGoStorageStorageSpace(void* storageCtx, void* resp) {
-       return storage_space(storageCtx, (StorageCallback) callback, resp);
+       return storage_ctx_space((StorageCtx*) storageCtx, onStringReply, resp);
    }
 
    static int cGoStorageStorageDelete(void* storageCtx, char* cid, void* resp) {
-       return storage_delete(storageCtx, cid, (StorageCallback) callback, resp);
+       return storage_ctx_delete((StorageCtx*) storageCtx, cid, onStringReply, resp);
    }
 
    static int cGoStorageStorageExists(void* storageCtx, char* cid, void* resp) {
-       return storage_exists(storageCtx, cid, (StorageCallback) callback, resp);
+       return storage_ctx_exists((StorageCtx*) storageCtx, cid, onStringReply, resp);
    }
 
    static int cGoStorageGetAdvertise(void* storageCtx, char* cid, void* resp) {
-       return storage_get_advertise(storageCtx, cid, (StorageCallback) callback, resp);
+       return storage_ctx_get_advertise((StorageCtx*) storageCtx, cid, onStringReply, resp);
    }
 
    static int cGoStorageSetAdvertise(void* storageCtx, char* cid, bool advertise, void* resp) {
-       return storage_set_advertise(storageCtx, cid, advertise, (StorageCallback) callback, resp);
+       return storage_ctx_set_advertise((StorageCtx*) storageCtx, cid, advertise, onStringReply, resp);
    }
 */
 import "C"

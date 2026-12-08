@@ -5,23 +5,23 @@ package storage
    #include <stdlib.h>
 
    static int cGoStorageDownloadInit(void* storageCtx, char* cid, size_t chunkSize, bool local, bool isPrivate, bool advertise, void* resp) {
-      return storage_download_init(storageCtx, cid, chunkSize, local, isPrivate, advertise, (StorageCallback) callback, resp);
+      return storage_ctx_download_init((StorageCtx*) storageCtx, cid, chunkSize, local, isPrivate, advertise, onStringReply, resp);
    }
 
    static int cGoStorageDownloadChunk(void* storageCtx, char* cid, void* resp) {
-      return storage_download_chunk(storageCtx, cid, (StorageCallback) callback, resp);
+      return storage_ctx_download_chunk((StorageCtx*) storageCtx, cid, onBytesReply, resp);
    }
 
    static int cGoStorageDownloadStream(void* storageCtx, char* cid, size_t chunkSize, const char* filepath, void* resp) {
-      return storage_download_stream(storageCtx, cid, chunkSize, filepath, (StorageCallback) callback, resp);
+      return storage_ctx_download_stream((StorageCtx*) storageCtx, cid, chunkSize, filepath, onStringReply, resp);
    }
 
    static int cGoStorageDownloadCancel(void* storageCtx, char* cid, void* resp) {
-      return storage_download_cancel(storageCtx, cid, (StorageCallback) callback, resp);
+      return storage_ctx_download_cancel((StorageCtx*) storageCtx, cid, onStringReply, resp);
    }
 
    static int cGoStorageDownloadManifest(void* storageCtx, char* cid, bool isPrivate, bool advertise, void* resp) {
-      return storage_download_manifest(storageCtx, cid, isPrivate, advertise, (StorageCallback) callback, resp);
+      return storage_ctx_download_manifest((StorageCtx*) storageCtx, cid, isPrivate, advertise, onStringReply, resp);
    }
 */
 import "C"
@@ -30,7 +30,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sync/atomic"
 	"unsafe"
 )
 
@@ -183,6 +182,10 @@ func (node StorageNode) DownloadManifest(cid string, options DownloadManifestOpt
 // If options.writer is set, the data will be written into that writer.
 // The options filepath and writer are not mutually exclusive, i.e you can write
 // in different places in a same call.
+//
+// DownloadStream waits for the event of libstorage that comes after the last chunk.
+// libstorage drops events when its event queue is full. Then DownloadStream waits
+// until ctx is cancelled: pass a context that can be cancelled, e.g. with a timeout.
 func (node StorageNode) DownloadStream(ctx context.Context, cid string, options DownloadStreamOptions) error {
 	bridge := newBridgeCtx()
 	defer bridge.free()
@@ -200,8 +203,15 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 		options.DatasetSize = manifest.DatasetSize
 	}
 
+	// streamDone gets the on_download_done event, which comes after the last chunk.
+	streamDone := make(chan error, 1)
+
+	// writeErr keeps the first error of the Writer. DownloadStream returns it.
+	var writeErr error
+
 	total := 0
-	bridge.onProgress = func(read int, chunk []byte) {
+	onChunk := func(chunk []byte) {
+		read := len(chunk)
 		if read == 0 {
 			return
 		}
@@ -209,6 +219,10 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 		if options.Writer != nil {
 			w := options.Writer
 			if _, err := w.Write(chunk); err != nil {
+				if writeErr == nil {
+					writeErr = err
+				}
+
 				if options.OnProgress != nil {
 					options.OnProgress(0, 0, 0.0, err)
 				}
@@ -242,11 +256,25 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 
 	defer node.DownloadCancel(cid)
 
+	node.events.addDownload(cid, downloadListener{
+		onChunk: onChunk,
+		onDone: func(err error) {
+			// streamDone keeps one done event. A second done for the same cid,
+			// from an old stream, is dropped: a blocked listener stops every
+			// event of the node.
+			select {
+			case streamDone <- err:
+			default:
+			}
+		},
+	})
+	defer node.events.removeDownload(cid)
+
 	var cFilepath = C.CString(options.Filepath)
 	defer C.free(unsafe.Pointer(cFilepath))
 
 	if C.cGoStorageDownloadStream(node.ctx, cCid, options.ChunkSize.toSizeT(), cFilepath, bridge.resp) != C.RET_OK {
-		return bridge.callError("cGoStorageDownloadLocal")
+		return bridge.callError("cGoStorageDownloadStream")
 	}
 
 	// Create a done channel to signal the goroutine to stop
@@ -255,18 +283,27 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 	defer close(done)
 
 	channelError := make(chan error, 1)
-	var cancelled atomic.Bool
 	go func() {
 		select {
 		case <-ctx.Done():
 			channelError <- node.DownloadCancel(cid)
-			cancelled.Store(true)
 		case <-done:
 			// Nothing to do, download finished
 		}
 	}()
 
 	_, err = bridge.wait()
+
+	// The reply can come before the last chunks, so we wait for the done event.
+	// We wait for it even after an error: otherwise its late events could reach
+	// the next DownloadStream of the same cid.
+	select {
+	case doneErr := <-streamDone:
+		if err == nil {
+			err = doneErr
+		}
+	case <-ctx.Done():
+	}
 
 	// Extract the potential cancellation error
 	var cancelError error
@@ -275,19 +312,23 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 	default:
 	}
 
-	if err != nil {
+	// After a cancel, libstorage can reply without error even if the file is
+	// not complete. So we return ctx.Err() whenever ctx is cancelled.
+	if ctx.Err() != nil {
 		if cancelError != nil {
 			return fmt.Errorf("context canceled: %v, but failed to cancel download session: %v", ctx.Err(), cancelError)
 		}
 
-		if cancelled.Load() {
-			return context.Canceled
-		}
-
-		return err
+		return ctx.Err()
 	}
 
-	return cancelError
+	// We got the done event, which comes after the last chunk,
+	// so writeErr can't change any more.
+	if err == nil {
+		err = writeErr
+	}
+
+	return err
 }
 
 // DownloadInit initializes the download process for a specific CID.
@@ -321,12 +362,6 @@ func (node StorageNode) DownloadChunk(cid string) ([]byte, error) {
 	bridge := newBridgeCtx()
 	defer bridge.free()
 
-	var bytes []byte
-
-	bridge.onProgress = func(read int, chunk []byte) {
-		bytes = chunk
-	}
-
 	var cCid = C.CString(cid)
 	defer C.free(unsafe.Pointer(cCid))
 
@@ -334,16 +369,21 @@ func (node StorageNode) DownloadChunk(cid string) ([]byte, error) {
 		return nil, bridge.callError("cGoStorageDownloadChunk")
 	}
 
-	if _, err := bridge.wait(); err != nil {
+	chunk, err := bridge.wait()
+	if err != nil {
 		return nil, err
 	}
 
-	return bytes, nil
+	// An empty chunk means the end of the content
+	if chunk == "" {
+		return nil, nil
+	}
+
+	return []byte(chunk), nil
 }
 
 // DownloadCancel cancels a download session.
-// It can be only if the download session is managed manually.
-// It doesn't work with DownloadStream.
+// It also stops a running DownloadStream of the same cid.
 func (node StorageNode) DownloadCancel(cid string) error {
 	bridge := newBridgeCtx()
 	defer bridge.free()

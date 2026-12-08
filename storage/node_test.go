@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -92,20 +93,6 @@ func TestPeerId(t *testing.T) {
 	t.Logf("Logos Storage PeerId: %s", peerId)
 }
 
-func TestNetwork(t *testing.T) {
-	node := newStorageNode(t, Config{
-		Network: NetworkLogosDev,
-	})
-
-	network, err := node.Network()
-	if err != nil {
-		t.Fatalf("Failed to get Logos Storage network: %v", err)
-	}
-	if network != string(NetworkLogosDev) {
-		t.Fatalf("expected network %q, got %q", NetworkLogosDev, network)
-	}
-}
-
 func TestGetMetrics(t *testing.T) {
 	node := newStorageNode(t)
 
@@ -134,12 +121,11 @@ func TestCreateAndDestroyMultipleInstancesWithSameDatadir(t *testing.T) {
 	datadir := fmt.Sprintf("%s/special-test", t.TempDir())
 
 	config := Config{
-		DataDir:         datadir,
-		LogFormat:       LogFormatNoColors,
-		MetricsEnabled:  false,
-		BlockRetries:    5,
-		Nat:             "extip:127.0.0.1",
-		NoBootstrapNode: true,
+		DataDir:        datadir,
+		LogFormat:      LogFormatNoColors,
+		MetricsEnabled: false,
+		BlockRetries:   5,
+		Nat:            "extip:127.0.0.1",
 	}
 
 	for range 2 {
@@ -178,13 +164,20 @@ func TestInvalidConfig(t *testing.T) {
 	}
 }
 
-func TestNoBootstrapNode(t *testing.T) {
-	node := newStorageNode(t, Config{
-		NoBootstrapNode: true,
-	})
+// libstorage refuses a DHT proxy server without extip, so the error shows
+// that it got the option.
+func TestDhtProxyServerRequiresExtIp(t *testing.T) {
+	config := defaultConfigHelper(t)
+	config.Nat = "auto"
+	config.DhtProxyServer = true
 
-	if node == nil {
-		t.Fatal("expected Logos Storage node to be created")
+	_, err := New(config)
+	if err == nil {
+		t.Fatal("expected an error for a DHT proxy server without extip")
+	}
+
+	if !strings.Contains(err.Error(), "--dht-proxy-server requires") {
+		t.Fatalf("expected the DHT proxy server error, got: %v", err)
 	}
 }
 

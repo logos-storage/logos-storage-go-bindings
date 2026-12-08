@@ -5,15 +5,15 @@ package storage
    #include <stdlib.h>
 
    static int cGoStorageDebug(void* storageCtx, void* resp) {
-       return storage_debug(storageCtx, (StorageCallback) callback, resp);
+       return storage_ctx_debug((StorageCtx*) storageCtx, onStringReply, resp);
    }
 
    static int cGoStorageLogLevel(void* storageCtx, char* logLevel, void* resp) {
-       return storage_log_level(storageCtx, logLevel, (StorageCallback) callback, resp);
+       return storage_ctx_log_level((StorageCtx*) storageCtx, logLevel, onStringReply, resp);
    }
 
    static int cGoStoragePeerDebug(void* storageCtx, char* peerId, void* resp) {
-       return storage_peer_debug(storageCtx, peerId, (StorageCallback) callback, resp);
+       return storage_ctx_peer_debug((StorageCtx*) storageCtx, peerId, onStringReply, resp);
    }
 */
 import "C"

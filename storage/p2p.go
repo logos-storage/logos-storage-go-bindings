@@ -5,7 +5,8 @@ package storage
    #include <stdlib.h>
 
    static int cGoStorageConnect(void* storageCtx, char* peerId, const char** peerAddresses, uintptr_t peerAddressesSize,  void* resp) {
-       return storage_connect(storageCtx, peerId, peerAddresses, peerAddressesSize, (StorageCallback) callback, resp);
+       StorageSeq_Str addresses = { peerAddresses, peerAddressesSize };
+       return storage_ctx_connect((StorageCtx*) storageCtx, peerId, &addresses, onStringReply, resp);
    }
 */
 import "C"
