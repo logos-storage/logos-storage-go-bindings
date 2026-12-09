@@ -259,8 +259,9 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 	go func() {
 		select {
 		case <-ctx.Done():
-			channelError <- node.DownloadCancel(cid)
+			// Mark the cancellation before the cancel result can wake the caller.
 			cancelled.Store(true)
+			channelError <- node.DownloadCancel(cid)
 		case <-done:
 			// Nothing to do, download finished
 		}

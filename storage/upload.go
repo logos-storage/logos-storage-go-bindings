@@ -321,8 +321,9 @@ func (node StorageNode) UploadFile(ctx context.Context, options UploadOptions) (
 	go func() {
 		select {
 		case <-ctx.Done():
-			channelError <- node.UploadCancel(sessionId)
+			// Mark the cancellation before the cancel result can wake the caller.
 			cancelled.Store(true)
+			channelError <- node.UploadCancel(sessionId)
 		case <-done:
 			// Nothing to do, upload finished
 		}
