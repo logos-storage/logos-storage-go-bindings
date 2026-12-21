@@ -1,3 +1,9 @@
+## v0.0.32 (2026-12-21)
+### Notes
+
+- Build libstorage for Linux without `-march=native`. With this option, the build of
+  the v0.0.31 artifacts failed, so v0.0.31 has no artifacts
+
 ## v0.0.31 (2026-12-21)
 ### Notes
 

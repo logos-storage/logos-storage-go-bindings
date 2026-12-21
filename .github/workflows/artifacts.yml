@@ -80,7 +80,7 @@ jobs:
         if: matrix.target.lib_ext == 'so' && steps.cache-libstorage.outputs.cache-hit != 'true'
         run: |
           make update
-          make libstorage
+          STORAGE_LIB_PARAMS="-d:disableMarchNative" make libstorage
 
       - name: Build libstorage (MacOS)
         if: matrix.target.os == 'macos-latest' && steps.cache-libstorage.outputs.cache-hit != 'true'
