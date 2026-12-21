@@ -1,3 +1,9 @@
+## v0.0.31 (2026-12-21)
+### Notes
+
+- Fix: when the context is cancelled, `DownloadStream` and `UploadFile` could return
+  the stream error instead of `context.Canceled`
+
 ## v0.0.28 (2026-01-23)
 ### Notes
 
