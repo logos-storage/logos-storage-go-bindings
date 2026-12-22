@@ -28,7 +28,7 @@ endif
 
 OS ?= $(shell go env GOOS)
 ARCH ?= $(shell go env GOARCH)
-VERSION := v0.6.0
+VERSION := v0.6.1
 DOWNLOAD_URL := https://github.com/logos-storage/logos-storage-nim/releases/download/$(VERSION)/libstorage-$(OS)-$(ARCH)-$(VERSION).zip
 
 # Edit your binary name here
@@ -354,13 +354,16 @@ A name points a key in the DHT to a dataset cid. The node signs its names with i
 nameKey, err := node.NamePublish("my-label", cid, 0)
 resolved, err := node.NameResolve(nameKey)
 resolved, err := node.NameResolveKey(peerId, "my-label")
+names, err := node.NameList()
 ```
 
 `NamePublish` returns the name key. A `seqnum` of 0 means the current Unix time.
 `NameResolve` and `NameResolveKey` return an empty string when the DHT doesn't have the name.
 The name record expires after 8 hours. The node advertises it again every 4 hours, until you call `NameStopPublishing`.
 
-`NameRefresh` advertises a name again. Any node can refresh any name.
+`NameList` returns the names the node publishes.
+`NameRefresh` advertises a name record signed with another key, for example the key of a CI.
+The `name_record` tool of Logos Storage Nim signs this record.
 `NameIsKey` tells if a string is a name key.
 
 ### P2P
