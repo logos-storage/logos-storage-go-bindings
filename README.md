@@ -28,7 +28,7 @@ endif
 
 OS ?= $(shell go env GOOS)
 ARCH ?= $(shell go env GOARCH)
-VERSION := v0.5.3
+VERSION := v0.6.0
 DOWNLOAD_URL := https://github.com/logos-storage/logos-storage-nim/releases/download/$(VERSION)/libstorage-$(OS)-$(ARCH)-$(VERSION).zip
 
 # Edit your binary name here
@@ -84,9 +84,10 @@ This repo uses the same prebuilt artifacts. Clone it, then fetch the library:
 make fetch
 ```
 
-The library and its header are stored in the `libs` folder. The version is set by `VERSION` in the `Makefile`.
+The library, its headers and the TinyCBOR sources are stored in the `libs` folder. The version is set by `VERSION` in the `Makefile`.
+The package compiles the TinyCBOR sources itself: the generated header of libstorage needs them.
 
-To use a library you built yourself, put the library and `libstorage.h` in the `libs` folder instead.
+To use a library you built yourself, put the library, `libstorage.h`, the `generated` folder and the `tinycbor` folder in the `libs` folder instead.
 `make fetch` and `make clean` empty this folder.
 
 On Windows, add the `libs` folder to your `PATH` before you run the tests.
@@ -138,24 +139,26 @@ First you need to create a Logos Storage node:
 
 ```go
 dataDir := "..."
-node, err := StorageNew(StorageConfig{
+node, err := New(Config{
    DataDir:        dataDir,
    BlockRetries:   10,
+   BootstrapNodes: []string{"spr:..."},
 })
 /// ....
 err := node.Destroy()
 ```
 
-The `StorageConfig` object provides several options to configure your node. You should at least
+The `Config` object provides several options to configure your node. You should at least
 adjust the `DataDir` folder and the `BlockRetries` setting to avoid long retrieval times when
 the data is unavailable.
+Without `BootstrapNodes`, `Nat` must be `extip:<IP>`.
 
 When you are done with your node, you **have to** call `Destroy` method to free resources.
 
 ### Start / Stop
 
-use `Start` method to start your node. You **have to** call `Stop` before `Destroy` when you are done
-with your node.
+use `Start` method to start your node. `Destroy` stops the node first when it is running.
+A stopped node cannot start again: destroy it and create a new one.
 
 ```go
 err := node.Start()
@@ -168,17 +171,15 @@ err := node.Destroy()
 You can get the version and revision without starting the node:
 
 ```go
-version, err := node.Version()
-revision, err := node.Revision()
+version := node.Version()
+revision := node.Revision()
 ```
 
 Other information is available after the node is started:
 
 ```go
-version, err := node.Version()
 spr, err := node.Spr()
 peerId, err := node.PeerId()
-network, err := node.Network()
 ```
 
 ### Upload
@@ -205,7 +206,7 @@ onProgress := func(read, total int, percent float64, err error) {
    // Do something with the data
 }
 ctx := context.Background()
-cid, err := storage.UploadReader(ctx, UploadOptions{filepath: "hello.txt", onProgress: onProgress}, buf)
+cid, err := storage.UploadReader(ctx, UploadOptions{Filepath: "hello.txt", OnProgress: onProgress}, buf)
 ```
 
 #### file
@@ -221,8 +222,9 @@ The `UploadFile` returns the cid of the content uploaded.
 onProgress := func(read, total int, percent float64, err error) {
    // Do something with the data
 }
-ctx := context.Background()
-cid, err := storage.UploadFile(ctx, UploadOptions{filepath: "./testdata/hello.txt", onProgress: onProgress})
+ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+defer cancel()
+cid, err := storage.UploadFile(ctx, UploadOptions{Filepath: "./testdata/hello.txt", OnProgress: onProgress})
 ```
 
 #### chunks
@@ -232,7 +234,7 @@ but provides more flexibility. You have to create the upload session, send the c
 and then finalize to get the cid.
 
 ```go
-sessionId, err := storage.UploadInit(&UploadOptions{filepath: "hello.txt"})
+sessionId, err := storage.UploadInit(&UploadOptions{Filepath: "hello.txt"})
 
 err = storage.UploadChunk(sessionId, []byte("Hello "))
 
@@ -270,14 +272,15 @@ letting you write the content to two places for the same download.
 
 ```go
 opt := DownloadStreamOptions{
-   writer:      f,
-   datasetSize: len,
-   filepath:    "testdata/hello.downloaded.writer.txt",
-   onProgress: func(read, total int, percent float64, err error) {
+   Writer:      f,
+   DatasetSize: len,
+   Filepath:    "testdata/hello.downloaded.writer.txt",
+   OnProgress: func(read, total int, percent float64, err error) {
       // Handle progress
    },
 }
-ctx := context.Background()
+ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+defer cancel()
 err := storage.DownloadStream(ctx, cid, opt)
 ```
 
@@ -343,13 +346,30 @@ manifest, err := storage.DownloadManifest(cid, DownloadManifestOptions{Private: 
 err := storage.DownloadStream(ctx, cid, DownloadStreamOptions{Private: true})
 ```
 
+### Names
+
+A name points a key in the DHT to a dataset cid. The node signs its names with its own private key.
+
+```go
+nameKey, err := node.NamePublish("my-label", cid, 0)
+resolved, err := node.NameResolve(nameKey)
+resolved, err := node.NameResolveKey(peerId, "my-label")
+```
+
+`NamePublish` returns the name key. A `seqnum` of 0 means the current Unix time.
+`NameResolve` and `NameResolveKey` return an empty string when the DHT doesn't have the name.
+The name record expires after 8 hours. The node advertises it again every 4 hours, until you call `NameStopPublishing`.
+
+`NameRefresh` advertises a name again. Any node can refresh any name.
+`NameIsKey` tells if a string is a name key.
+
 ### P2P
 
 You can connect to a node using the `peerId` or the `listenAddresses`:
 
 ```go
 peerId := "..."
-addrs := ["..."]
+addrs := []string{"..."}
 err := node.Connect(peerId, addrs)
 ```
 
@@ -373,6 +393,10 @@ The prebuilt artifacts are built without this flag.
 
 ### Context and cancellation
 
-Go contexts are exposed only on the long-running operations as `UploadReader`, `UploadFile`, and `DownloadFile`. If the
+Go contexts are exposed only on the long-running operations as `UploadReader`, `UploadFile`, and `DownloadStream`. If the
 context is cancelled, those methods cancel the active upload or download. Short lived API calls don’t take a context
 because they usually finish before a cancellation signal could matter.
+
+`UploadFile` with an `onProgress` callback and `DownloadStream` wait for events of libstorage.
+libstorage drops events when its event queue is full. Then these methods wait until the context
+is cancelled, so pass a context that can be cancelled, e.g. with a timeout.

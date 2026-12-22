@@ -3,6 +3,7 @@ package storage
 /*
    #include "bridge.h"
    #include <stdlib.h>
+   #include <string.h>
 
    void libstorageNimMain(void);
 
@@ -14,58 +15,54 @@ package storage
    // resp must be set != NULL in case interest on retrieving data from the callback
    void callback(int ret, char* msg, size_t len, void* resp);
 
-   static void* cGoStorageNew(const char* configJson, void* resp) {
-       void* ret = storage_new(configJson, (StorageCallback) callback, resp);
-       return ret;
+   static int cGoStorageNew(const char* configJson, void* resp) {
+       return storage_ctx_create(configJson, onCreateReply, resp);
    }
 
    static int cGoStorageStart(void* storageCtx, void* resp) {
-       return storage_start(storageCtx, (StorageCallback) callback, resp);
+       return storage_ctx_start((StorageCtx*) storageCtx, onStringReply, resp);
    }
 
    static int cGoStorageStop(void* storageCtx, void* resp) {
-       return storage_stop(storageCtx, (StorageCallback) callback, resp);
+       return storage_ctx_stop((StorageCtx*) storageCtx, onStringReply, resp);
    }
-
-	static int cGoStorageClose(void* storageCtx, void* resp) {
-		return storage_close(storageCtx, (StorageCallback) callback, resp);
-	}
 
    static int cGoStorageDestroy(void* storageCtx) {
-       return storage_destroy(storageCtx);
+       return storage_ctx_destroy((StorageCtx*) storageCtx);
    }
 
-    static char* cGoStorageVersion(void* storageCtx) {
-       return storage_version(storageCtx);
+   // storage_version and storage_revision return a buffer that the next call
+   // on the same thread overwrites, so the caller gets a copy to free.
+   static char* cGoStorageVersion(void) {
+       const char* version = storage_version();
+       return strdup(version != NULL ? version : "");
    }
 
-   static char* cGoStorageRevision(void* storageCtx) {
-       return storage_revision(storageCtx);
+   static char* cGoStorageRevision(void) {
+       const char* revision = storage_revision();
+       return strdup(revision != NULL ? revision : "");
    }
 
    static int cGoStorageRepo(void* storageCtx, void* resp) {
-       return storage_repo(storageCtx, (StorageCallback) callback, resp);
+       return storage_ctx_repo((StorageCtx*) storageCtx, onStringReply, resp);
    }
 
    static int cGoStorageSpr(void* storageCtx, void* resp) {
-       return storage_spr(storageCtx, (StorageCallback) callback, resp);
+       return storage_ctx_spr((StorageCtx*) storageCtx, onStringReply, resp);
    }
 
    static int cGoStoragePeerId(void* storageCtx, void* resp) {
-       return storage_peer_id(storageCtx, (StorageCallback) callback, resp);
-   }
-
-   static int cGoStorageNetwork(void* storageCtx, void* resp) {
-       return storage_network(storageCtx, (StorageCallback) callback, resp);
+       return storage_ctx_peer_id((StorageCtx*) storageCtx, onStringReply, resp);
    }
 
    static int cGoStorageGetMetrics(void* storageCtx, void* resp) {
-       return storage_get_metrics(storageCtx, (StorageCallback) callback, resp);
+       return storage_ctx_get_metrics((StorageCtx*) storageCtx, onStringReply, resp);
    }
 */
 import "C"
 import (
 	"encoding/json"
+	"fmt"
 	"unsafe"
 )
 
@@ -96,13 +93,6 @@ const (
 	FS      RepoKind = "fs"
 	SQLite  RepoKind = "sqlite"
 	LevelDb RepoKind = "leveldb"
-)
-
-type NetworkPreset string
-
-const (
-	NetworkLogosTest NetworkPreset = "logos.test"
-	NetworkLogosDev  NetworkPreset = "logos.dev"
 )
 
 type Config struct {
@@ -142,6 +132,7 @@ type Config struct {
 
 	// Specify method to use for determining public address.
 	// Must be one of: auto, extip:<IP>
+	// auto requires BootstrapNodes.
 	// Default: auto
 	Nat string `json:"nat,omitempty"`
 
@@ -149,18 +140,10 @@ type Config struct {
 	// Default: "key"
 	NetPrivKeyFile string `json:"net-privkey,omitempty"`
 
-	// The network preset to connect to (logos.test, logos.dev).
-	// Overridden by BootstrapNodes when set.
-	Network NetworkPreset `json:"network,omitempty"`
-
 	// Specifies one or more bootstrap nodes to use when connecting to the network.
-	// When set, overrides the network preset.
+	// Without bootstrap nodes, the node is not bootstrapped.
+	// Nat must then be set to extip:<IP>.
 	BootstrapNodes []string `json:"bootstrap-node,omitempty"`
-
-	// Do not bootstrap the node at all. Typically only useful when creating
-	// a new Logos Storage network. Requires Nat to be set to extip:<IP>.
-	// Default: false
-	NoBootstrapNode bool `json:"no-bootstrap-node,omitempty"`
 
 	// The maximum number of peers to connect to.
 	// Default: 160
@@ -226,12 +209,20 @@ type Config struct {
 	DhtMixProxies []string `json:"dht-mix-proxy,omitempty"`
 
 	// Max concurrent DHT proxy lookups handled by this node.
+	// It is used only with DhtProxyServer.
 	// Omit to use the protocol default.
 	DhtProxyMaxInFlight *int `json:"dht-proxy-max-inflight,omitempty"`
+
+	// Enable the DHT proxy server: the node answers the DHT lookups that
+	// other nodes send over Mix.
+	// It requires Nat to be extip:<IP>.
+	// Default: false
+	DhtProxyServer bool `json:"dht-proxy-server,omitempty"`
 }
 
 type StorageNode struct {
-	ctx unsafe.Pointer
+	ctx    unsafe.Pointer
+	events *nodeEvents
 }
 
 type ChunkSize int
@@ -265,17 +256,25 @@ func New(config Config) (*StorageNode, error) {
 	cJsonConfig := C.CString(string(jsonConfig))
 	defer C.free(unsafe.Pointer(cJsonConfig))
 
-	ctx := C.cGoStorageNew(cJsonConfig, bridge.resp)
+	// The callback fires even when the call fails, so we always wait for it.
+	C.cGoStorageNew(cJsonConfig, bridge.resp)
 
 	if _, err := bridge.wait(); err != nil {
-		if ctx != nil {
-			C.cGoStorageDestroy(ctx)
+		return nil, err
+	}
+
+	ctx := unsafe.Pointer((*C.Resp)(bridge.resp).ctx)
+
+	events, err := listenEvents(ctx)
+	if err != nil {
+		if C.cGoStorageDestroy(ctx) == C.RET_OK {
+			events.free()
 		}
 
 		return nil, err
 	}
 
-	return &StorageNode{ctx: ctx}, nil
+	return &StorageNode{ctx: ctx, events: events}, nil
 }
 
 // Start starts the Logos Storage node.
@@ -300,6 +299,7 @@ func (node StorageNode) StartAsync(onDone func(error)) {
 }
 
 // Stop stops the Logos Storage node.
+// A stopped node cannot start again: destroy it and create a new one.
 func (node StorageNode) Stop() error {
 	bridge := newBridgeCtx()
 	defer bridge.free()
@@ -313,42 +313,32 @@ func (node StorageNode) Stop() error {
 }
 
 // Destroy destroys the Logos Storage node, freeing all resources.
-// The node must be stopped before calling this method.
+// Destroy stops the node first when it is running.
+// Destroy doesn't report a failure to close the node: libstorage only logs it.
+// A destroyed node cannot be used again, even when Destroy returns an error.
 func (node StorageNode) Destroy() error {
-	bridge := newBridgeCtx()
-	defer bridge.free()
-
-	if C.cGoStorageClose(node.ctx, bridge.resp) != C.RET_OK {
-		return bridge.callError("cGoStorageClose")
+	// The destroy function asks the worker thread to stop and close the node,
+	// and waits for it.
+	if ret := C.cGoStorageDestroy(node.ctx); ret != C.RET_OK {
+		return fmt.Errorf("failed the call to cGoStorageDestroy returned code %d", ret)
 	}
 
-	_, err := bridge.wait()
-	if err != nil {
-		return err
-	}
-
-	if C.cGoStorageDestroy(node.ctx) != C.RET_OK {
-		return bridge.callError("cGoStorageDestroy")
-	}
-
-	// We don't wait for the bridge here.
-	// The destroy function does not call the worker thread,
-	// it destroys the context directly and return the return
-	// value synchronously.
+	// The node doesn't send any event after a successful destroy.
+	node.events.free()
 
 	return nil
 }
 
 // Version returns the version of the Logos Storage node.
 func (node StorageNode) Version() string {
-	cStr := C.cGoStorageVersion(node.ctx)
+	cStr := C.cGoStorageVersion()
 	defer C.free(unsafe.Pointer(cStr))
 
 	return C.GoString(cStr)
 }
 
 func (node StorageNode) Revision() string {
-	cStr := C.cGoStorageRevision(node.ctx)
+	cStr := C.cGoStorageRevision()
 	defer C.free(unsafe.Pointer(cStr))
 
 	return C.GoString(cStr)
@@ -383,18 +373,6 @@ func (node StorageNode) PeerId() (string, error) {
 
 	if C.cGoStoragePeerId(node.ctx, bridge.resp) != C.RET_OK {
 		return "", bridge.callError("cGoStoragePeerId")
-	}
-
-	return bridge.wait()
-}
-
-// Network returns the name of the network preset configured, e.g. "logos.test".
-func (node StorageNode) Network() (string, error) {
-	bridge := newBridgeCtx()
-	defer bridge.free()
-
-	if C.cGoStorageNetwork(node.ctx, bridge.resp) != C.RET_OK {
-		return "", bridge.callError("cGoStorageNetwork")
 	}
 
 	return bridge.wait()
