@@ -334,6 +334,8 @@ func (node StorageNode) DownloadStream(ctx context.Context, cid string, options 
 // DownloadInit initializes the download process for a specific CID.
 // This method should be used if you want to manage the download session
 // and the chunk downloads manually.
+// A second DownloadInit for the same cid returns an error while the first one
+// searches the network.
 func (node StorageNode) DownloadInit(cid string, options DownloadInitOptions) error {
 	bridge := newBridgeCtx()
 	defer bridge.free()
@@ -384,6 +386,8 @@ func (node StorageNode) DownloadChunk(cid string) ([]byte, error) {
 
 // DownloadCancel cancels a download session.
 // It also stops a running DownloadStream of the same cid.
+// While DownloadInit searches the network, DownloadCancel stops the search
+// and DownloadInit returns an error.
 func (node StorageNode) DownloadCancel(cid string) error {
 	bridge := newBridgeCtx()
 	defer bridge.free()

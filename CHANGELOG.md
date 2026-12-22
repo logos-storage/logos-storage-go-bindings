@@ -1,3 +1,17 @@
+## v0.6.1 (2026-12-22)
+### Notes
+
+- Update Logos Storage Nim to v0.6.1
+- Breaking: `NameRefresh` takes a signed name record. It doesn't read the record
+  in the DHT any more
+- Breaking: the name keys change. The node deletes the names published with v0.6.0.
+  Publish them again to get their new name key
+- Breaking: a second `DownloadInit` for the same cid returns an error while the first
+  one searches the network
+- Add `NameList`
+- `DownloadCancel` stops the search of a `DownloadInit`
+- CI: install `unzip` on Windows
+
 ## v0.6.0 (2026-12-07)
 ### Notes
 

@@ -35,6 +35,11 @@ jobs:
           path: libs
           key: libstorage-${{ runner.os }}-${{ runner.arch }}-${{ steps.libstorage.outputs.version }}
 
+      # The Windows image doesn't have unzip any more
+      - name: Install unzip (Windows)
+        if: runner.os == 'Windows'
+        run: choco install unzip -y --no-progress
+
       - name: Fetch libstorage
         if: steps.cache-libstorage.outputs.cache-hit != 'true'
         run: make fetch

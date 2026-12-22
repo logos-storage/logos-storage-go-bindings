@@ -12,8 +12,12 @@ package storage
       return storage_ctx_name_stop_publishing((StorageCtx*) storageCtx, label, onStringReply, resp);
    }
 
-   static int cGoStorageNameRefresh(void* storageCtx, char* nameKey, void* resp) {
-      return storage_ctx_name_refresh((StorageCtx*) storageCtx, nameKey, onStringReply, resp);
+   static int cGoStorageNameList(void* storageCtx, void* resp) {
+      return storage_ctx_name_list((StorageCtx*) storageCtx, onStringReply, resp);
+   }
+
+   static int cGoStorageNameRefresh(void* storageCtx, char* nameKey, char* record, void* resp) {
+      return storage_ctx_name_refresh((StorageCtx*) storageCtx, nameKey, record, onStringReply, resp);
    }
 
    static int cGoStorageNameResolve(void* storageCtx, char* nameKey, void* resp) {
@@ -29,7 +33,22 @@ package storage
    }
 */
 import "C"
-import "unsafe"
+import (
+	"encoding/json"
+	"unsafe"
+)
+
+// PublishedName is a name that the node publishes.
+type PublishedName struct {
+	// Label is the label given to NamePublish.
+	Label string `json:"label"`
+
+	// Cid is the dataset cid the name points to.
+	Cid string `json:"cid"`
+
+	// NameKey is the key of the name in the DHT.
+	NameKey string `json:"nameKey"`
+}
 
 // NamePublish signs a name record that points the label to the cid,
 // stores it and advertises it in the DHT. It returns the name key.
@@ -75,18 +94,41 @@ func (node StorageNode) NameStopPublishing(label string) error {
 	return err
 }
 
-// NameRefresh reads the name record of the name key in the DHT
-// and advertises it again, unchanged. Any node can refresh any name.
-// The call fails when the DHT doesn't have a name record for the name key.
-// It also fails when no peer of the DHT stores the name record again.
-func (node StorageNode) NameRefresh(nameKey string) error {
+// NameList returns the names the node publishes.
+func (node StorageNode) NameList() ([]PublishedName, error) {
+	bridge := newBridgeCtx()
+	defer bridge.free()
+
+	if C.cGoStorageNameList(node.ctx, bridge.resp) != C.RET_OK {
+		return nil, bridge.callError("cGoStorageNameList")
+	}
+
+	value, err := bridge.wait()
+	if err != nil {
+		return nil, err
+	}
+
+	var names []PublishedName
+	err = json.Unmarshal([]byte(value), &names)
+	return names, err
+}
+
+// NameRefresh advertises a signed name record in the DHT.
+// The record is in base64url. It can be signed by another key than the node's key.
+// The node doesn't store the record, so it doesn't advertise it again.
+// The call fails when the record is not valid for the name key,
+// when the node holds a newer one, or when no peer of the DHT stores it.
+func (node StorageNode) NameRefresh(nameKey string, record string) error {
 	bridge := newBridgeCtx()
 	defer bridge.free()
 
 	var cNameKey = C.CString(nameKey)
 	defer C.free(unsafe.Pointer(cNameKey))
 
-	if C.cGoStorageNameRefresh(node.ctx, cNameKey, bridge.resp) != C.RET_OK {
+	var cRecord = C.CString(record)
+	defer C.free(unsafe.Pointer(cRecord))
+
+	if C.cGoStorageNameRefresh(node.ctx, cNameKey, cRecord, bridge.resp) != C.RET_OK {
 		return bridge.callError("cGoStorageNameRefresh")
 	}
 
